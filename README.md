@@ -1,83 +1,73 @@
-# Project README
+# AWS EC2 Docker host with Terraform and Ansible
 
-## Overview
+An infrastructure-as-code exercise: Terraform builds a small AWS network with one EC2 instance, and Ansible turns that instance into a Docker host.
 
-This project automates the deployment of a Dockerized application on an AWS EC2 instance using Terraform for infrastructure provisioning and Ansible for configuration management.
+## What it does
+
+**Terraform** ([`main.tf`](main.tf), region `us-west-2`)
+
+- A VPC, a subnet, an internet gateway and a default route
+- Security groups for SSH (22) and HTTP (80)
+- An EC2 instance with a public IP, using the most recent matching Amazon Linux 2 AMI (looked up at plan time, not hard-coded)
+
+**Ansible** ([`Ansible/playbook.yaml`](Ansible/playbook.yaml))
+
+- Installs Docker with `yum`
+- Downloads Docker Compose 1.22.0 to `/usr/local/bin`
+- Starts the Docker service
+- Adds `ec2-user` to the `docker` group and resets the SSH connection
+
+**Scope:** the project prepares a Docker-ready host. It does not include or deploy an application, so nothing answers on port 80 after a run.
 
 ## Prerequisites
 
-- AWS Account
-- Terraform installed
-- Ansible installed
-- Docker installed
-- SSH Key Pair
+- An AWS account, with credentials in the `default` AWS CLI profile
+- Terraform and Ansible on your machine
+- An EC2 key pair named `Ubuntu` in `us-west-2` (the name is set in `main.tf`)
 
-## Setup
+## Usage
 
-### AWS Credentials
+These resources can incur AWS charges.
 
-Ensure your AWS credentials are configured by setting up the AWS CLI or by configuring Terraform's AWS provider with your `access_key` and `secret_key`.
+1. Provision the infrastructure. The variables have no defaults, so supply them in a local `terraform.tfvars` (ignored by Git). Example values:
 
-### SSH Key Pair
+   ```hcl
+   vpc_cidr_block    = "10.0.0.0/16"
+   subnet_cidr_block = "10.0.10.0/24"
+   avail_zone        = "us-west-2a"
+   env_prefix        = "dev"
+   instance_type     = "t2.micro"
+   ```
 
-Create an SSH key pair in the AWS console. Download the private key (e.g., `Ubuntu.pem`) and set the correct permissions:
+   ```bash
+   terraform init
+   terraform plan
+   terraform apply
+   ```
 
-```bash
-chmod 400 /path/to/Ubuntu.pem
-```
+2. Put the private key at `Ansible/Ubuntu.pem` (ignored by Git) and restrict it with `chmod 400 Ansible/Ubuntu.pem`.
 
-### Terraform
+3. Replace the IP address in [`Ansible/hosts`](Ansible/hosts) with your instance's public IP. Terraform does not output it, so copy it from the EC2 console.
 
-Navigate to the Terraform directory and initialize the Terraform environment:
+4. Configure the instance:
 
-```bash
-terraform init
-```
+   ```bash
+   cd Ansible
+   ansible-playbook playbook.yaml
+   ```
 
-Apply the Terraform plan to create the infrastructure:
+5. Remove the resources when you are done:
 
-```bash
-terraform apply
-```
+   ```bash
+   terraform destroy
+   ```
 
-Confirm the actions by typing `yes` when prompted.
+## Limitations
 
-### Ansible
-
-Update the Ansible inventory file (`hosts`) with the EC2 instance's IP address and the path to your SSH private key.
-
-Run the Ansible playbook to configure the EC2 instance:
-
-```bash
-ansible-playbook -i hosts playbook.yaml
-```
-
-## Docker Application
-
-The Ansible playbook includes tasks for installing Docker and deploying a Dockerized application. Ensure your application's Dockerfile and related source files are located in the specified directory.
-
-## Accessing the Application
-
-After deployment, access your application by navigating to the EC2 instance's public IP address in your browser.
-
-## Clean Up
-
-To avoid incurring unnecessary charges, remember to destroy the resources created by Terraform when they are no longer needed:
-
-```bash
-terraform destroy
-```
-
-Confirm the destruction by typing `yes` when prompted.
-
-## Security Considerations
-
-- Limit SSH access to your IP address.
-- Regularly update your application and infrastructure to patch security vulnerabilities.
-- Use IAM roles and policies to provide minimal necessary access to services.
-
-## Support
-
-For support, please open an issue in the project repository or contact the project maintainer directly.
-
----
+- SSH is open to `0.0.0.0/0`. Restrict it to your own IP before real use.
+- SSH host key checking is disabled in `ansible.cfg`.
+- The inventory is static and expects Python at `/usr/bin/python3.7`.
+- Amazon Linux 2 was scheduled to reach end of support in June 2026, and Docker Compose 1.22.0 is long outdated.
+- Docker is started but not enabled at boot.
+- The Compose download is not checksum-verified.
+- Terraform state is local, and provider versions are not pinned.
